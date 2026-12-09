@@ -1,0 +1,55 @@
+
+name: Preparar proyecto y compilar aplicaciones
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  preparar:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Extraer proyecto 18.5
+        run: |
+          set -euo pipefail
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname 'INGENIERIA_RM_18_5_*.zip' -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "No se encontró el ZIP"
+            exit 1
+          fi
+
+          mkdir -p /tmp/rm18
+          unzip -q "$ZIP_FILE" -d /tmp/rm18
+          cp -a /tmp/rm18/. .
+          rm "$ZIP_FILE"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+
+          if ! git diff --cached --quiet; then
+            git commit -m "Prepara INGENIERIA RM 18.5"
+            git push origin HEAD:main
+          fi
+
+      - name: Iniciar compilación Android
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run build-android.yml --ref main
+
+      - name: Iniciar compilación Windows
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run build-windows.yml --ref main
+        
