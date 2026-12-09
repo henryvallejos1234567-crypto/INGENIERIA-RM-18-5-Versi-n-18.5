@@ -1,5 +1,5 @@
 
-name: Compilar APK y EXE - INGENIERIA RM 18.5
+name: INGENIERIA RM 18.5 - APK y EXE
 
 on:
   workflow_dispatch:
@@ -26,16 +26,16 @@ jobs:
           ZIP="$(find . -maxdepth 1 -type f -iname 'INGENIERIA_RM_18_5*.zip' -print -quit)"
 
           if [ -z "$ZIP" ]; then
-            echo "::error::No se encontró el ZIP del proyecto 18.5"
+            echo "::error::No se encontró el ZIP 18.5"
             exit 1
           fi
 
           mkdir -p paquete
           unzip -q "$ZIP" -d paquete
 
-          ANDROID_FILE="$(find paquete -type f -path '*/ANDROID/INGENIERIA_RM_Android/app/build.gradle' -print -quit)"
+          BUILD_FILE="$(find paquete -type f -path '*/ANDROID/INGENIERIA_RM_Android/app/build.gradle' -print -quit)"
 
-          if [ -z "$ANDROID_FILE" ]; then
+          if [ -z "$BUILD_FILE" ]; then
             echo "::error::No se encontró el proyecto Android"
             exit 1
           fi
@@ -46,7 +46,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Configurar Android SDK existente
+      - name: Configurar Android SDK
         shell: bash
         run: |
           set -euo pipefail
@@ -54,27 +54,24 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
 
           if [ ! -d "$SDK_ROOT" ]; then
-            echo "::error::No se encontró Android SDK"
+            echo "::error::Android SDK no encontrado"
             exit 1
           fi
 
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
 
           if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print -quit)"
           fi
 
-          if [ -z "$SDKMANAGER" ]; then
-            echo "::error::No se encontró sdkmanager"
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager no encontrado"
             exit 1
           fi
 
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
           "$SDKMANAGER" --version
 
@@ -85,7 +82,7 @@ jobs:
 
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
 
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
@@ -100,23 +97,42 @@ jobs:
         run: |
           set -euo pipefail
 
-          BUILD_FILE="$(find paquete -type f -path '*/ANDROID/INGENIERIA_RM_Android/app/build.gradle' -print -quit)"
+          BUILD_FILE="$(find "$GITHUB_WORKSPACE/paquete" -type f -path '*/ANDROID/INGENIERIA_RM_Android/app/build.gradle' -print -quit)"
+
+          if [ -z "$BUILD_FILE" ]; then
+            echo "::error::No se encontró build.gradle"
+            exit 1
+          fi
+
           PROJECT_DIR="$(dirname "$(dirname "$BUILD_FILE")")"
+
+          echo "Proyecto Android: $PROJECT_DIR"
 
           cd "$PROJECT_DIR"
 
           gradle --no-daemon --stacktrace assembleDebug
 
-          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          echo "Buscando APK generado..."
 
-          if [ ! -f "$APK" ]; then
-            echo "::error::No se generó el APK"
+          APK_PATH="$(find "$PROJECT_DIR" -type f -path '*/build/outputs/apk/*' -iname '*.apk' -print -quit || true)"
+
+          if [ -z "$APK_PATH" ]; then
+            APK_PATH="$(find "$PROJECT_DIR" -type f -iname '*.apk' -print -quit || true)"
+          fi
+
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::Gradle terminó pero no se encontró ningún APK"
+            echo "Archivos encontrados:"
+            find "$PROJECT_DIR" -type f -path '*/build/outputs/*' -print || true
             exit 1
           fi
 
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
 
-          cp "$APK" "$GITHUB_WORKSPACE/artifacts/INGENIERIA_RM_18_5_ANDROID.apk"
+          cp "$APK_PATH" "$GITHUB_WORKSPACE/artifacts/INGENIERIA_RM_18_5_ANDROID.apk"
+
+          echo "APK generado correctamente:"
+          ls -lh "$GITHUB_WORKSPACE/artifacts/INGENIERIA_RM_18_5_ANDROID.apk"
 
       - name: Guardar APK
         uses: actions/upload-artifact@v4
@@ -186,7 +202,6 @@ jobs:
           }
 
           $dist = Join-Path $projectDir 'dist'
-
           $exe = @(Get-ChildItem -Path $dist -Filter '*.exe' -File)
 
           if ($exe.Count -eq 0) {
