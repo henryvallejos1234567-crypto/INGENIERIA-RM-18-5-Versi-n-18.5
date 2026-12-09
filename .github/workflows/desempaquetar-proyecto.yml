@@ -1,55 +1,102 @@
 
-name: Preparar proyecto y compilar aplicaciones
+name: Compilar APK y EXE - INGENIERIA RM 18.5
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 jobs:
-  preparar:
+
+  android:
+    name: Crear APK Android
     runs-on: ubuntu-latest
 
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
-        with:
-          ref: main
 
-      - name: Extraer proyecto 18.5
+      - name: Extraer proyecto
+        shell: bash
         run: |
           set -euo pipefail
-          ZIP_FILE=$(find . -maxdepth 1 -type f -iname 'INGENIERIA_RM_18_5_*.zip' -print -quit)
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "No se encontró el ZIP"
+          ZIP=$(find . -maxdepth 1 -type f -iname 'INGENIERIA_RM_18_5*.zip' -print -quit)
+          if [ -z "$ZIP" ]; then
+            echo "No se encontro el ZIP 18.5"
             exit 1
           fi
+          mkdir -p paquete
+          unzip -q "$ZIP" -d paquete
+          test -f paquete/ANDROID/INGENIERIA_RM_Android/app/build.gradle
 
-          mkdir -p /tmp/rm18
-          unzip -q "$ZIP_FILE" -d /tmp/rm18
-          cp -a /tmp/rm18/. .
-          rm "$ZIP_FILE"
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
 
-          git add -A
+      - name: Instalar componentes Android
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-          if ! git diff --cached --quiet; then
-            git commit -m "Prepara INGENIERIA RM 18.5"
-            git push origin HEAD:main
-          fi
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
 
-      - name: Iniciar compilación Android
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh workflow run build-android.yml --ref main
+      - name: Compilar APK
+        working-directory: paquete/ANDROID/INGENIERIA_RM_Android
+        run: gradle --no-daemon assembleDebug
 
-      - name: Iniciar compilación Windows
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh workflow run build-windows.yml --ref main
-        
+      - name: Guardar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: INGENIERIA-RM-18.5-ANDROID-APK
+          path: paquete/ANDROID/INGENIERIA_RM_Android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  windows:
+    name: Crear EXE Windows
+    runs-on: windows-latest
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Extraer proyecto
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path . -File -Filter 'INGENIERIA_RM_18_5*.zip' | Select-Object -First 1
+          if (-not $zip) {
+            throw "No se encontro el ZIP 18.5"
+          }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath paquete -Force
+          if (-not (Test-Path 'paquete/WINDOWS/INGENIERIA_RM_Electron/package.json')) {
+            throw "No se encontro el proyecto Windows"
+          }
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Instalar dependencias
+        working-directory: paquete/WINDOWS/INGENIERIA_RM_Electron
+        run: npm install
+
+      - name: Crear instalador EXE
+        working-directory: paquete/WINDOWS/INGENIERIA_RM_Electron
+        run: npm run dist
+
+      - name: Guardar instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: INGENIERIA-RM-18.5-WINDOWS-EXE
+          path: paquete/WINDOWS/INGENIERIA_RM_Electron/dist/*.exe
+          if-no-files-found: error
+          
